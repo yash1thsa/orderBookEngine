@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-31
+
+### Added
+- Python bindings via PyO3 (`orderbook` module on PyPI)
+  - `parse_to_arrow()`: batch-parse ITCH file to Arrow IPC files entirely in Rust
+  - Transparent gzip decompression (`.gz` inputs)
+  - Packaged with maturin (`pyproject.toml`)
+- `seq` column (UInt64) in every Arrow output file — global message sequence
+  number in file/parse order for exact reconstruction across per-type files
+- Public getters on `StatsCollector` (`max_unknown_streak`,
+  `timestamp_regressions`, `unknown_count`, `unknown_types`)
+
+### Changed
+- `L3Writer` buffers now track per-message sequence numbers alongside columns
+
 ## [0.1.2] - 2026-08-24
 
 ### Changed

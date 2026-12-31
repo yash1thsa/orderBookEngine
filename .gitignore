@@ -11,6 +11,14 @@ Cargo.lock
 *.swo
 *~
 
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+dist/
+*.whl
+
 # OS
 .DS_Store
 .DS_Store?
