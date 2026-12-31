@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [ main, develop ]
+    tags: [ 'v*' ]
   pull_request:
     branches: [ main, develop ]
 
@@ -79,3 +80,44 @@ jobs:
       with:
         name: orderBookEngine-${{ matrix.os }}
         path: target/release/orderBookEngine
+
+  python-wheels:
+    name: Build Python wheels (${{ matrix.os }}/${{ matrix.target }})
+    # Only on version tags — wheels are for releases, not every push
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64
+          - os: windows-latest
+            target: x86_64
+          - os: macos-latest
+            target: aarch64
+          # NOTE: macos-13 (Intel) runners are retired by GitHub — jobs queue
+          # indefinitely. Re-add as a larger runner if Intel wheels are needed.
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Install Rust toolchain
+      uses: actions-rust-lang/setup-rust-toolchain@v1
+      with:
+        toolchain: stable
+
+    - name: Build wheel with maturin
+      uses: PyO3/maturin-action@v1
+      with:
+        target: ${{ matrix.target }}
+        args: --release --out dist
+        manylinux: auto
+        sccache: "true"
+
+    - name: Upload wheel
+      uses: actions/upload-artifact@v4
+      with:
+        name: orderbook-wheel-${{ matrix.os }}-${{ matrix.target }}
+        path: dist/*.whl

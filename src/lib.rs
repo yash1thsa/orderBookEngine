@@ -51,3 +51,6 @@
 pub mod parser;
 pub mod schema;
 pub mod utils;
+
+#[cfg(feature = "python")]
+pub mod python;

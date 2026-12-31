@@ -1,8 +1,8 @@
 [package]
 name = "orderBookEngine"
-version = "0.1.2"
+version = "0.2.0"
 edition = "2024"
-authors = ["syashwanth87@gmail.com"]
+authors = ["yash1thsa <syashwanth87@gmail.com>"]
 description = "A high-performance ITCH protocol parser for NASDAQ order book data"
 license = "MIT"
 repository = "https://github.com/yash1thsa/orderBookEngine"
@@ -13,6 +13,10 @@ readme = "README.md"
 [lib]
 name = "orderBookEngine"
 path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+python = ["dep:pyo3"]
 
 [dependencies]
 memmap2 = "0.9"
@@ -20,3 +24,4 @@ flate2 = "1.1"
 arrow = "48"
 parquet = "48"
 chrono = "=0.4.39"
+pyo3 = { version = "0.30", optional = true, features = ["extension-module", "abi3-py39"] }
