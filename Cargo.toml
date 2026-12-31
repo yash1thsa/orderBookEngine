@@ -2,7 +2,7 @@
 name = "orderBookEngine"
 version = "0.2.0"
 edition = "2024"
-authors = ["syashwanth87@gmail.com"]
+authors = ["yash1thsa <syashwanth87@gmail.com>"]
 description = "A high-performance ITCH protocol parser for NASDAQ order book data"
 license = "MIT"
 repository = "https://github.com/yash1thsa/orderBookEngine"
