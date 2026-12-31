@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "orderbook-engine"
-version = "0.1.2"
+version = "0.2.0"
 description = "Python bindings for orderBookEngine — high-performance NASDAQ ITCH protocol parser"
 readme = "README.md"
 license = { text = "MIT" }
