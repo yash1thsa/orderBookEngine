@@ -96,8 +96,8 @@ jobs:
             target: x86_64
           - os: macos-latest
             target: aarch64
-          - os: macos-13
-            target: x86_64
+          # NOTE: macos-13 (Intel) runners are retired by GitHub — jobs queue
+          # indefinitely. Re-add as a larger runner if Intel wheels are needed.
 
     steps:
     - name: Checkout code
