@@ -107,4 +107,20 @@ impl StatsCollector {
     pub fn total_messages(&self) -> usize {
         self.total_messages
     }
+
+    pub fn max_unknown_streak(&self) -> usize {
+        self.max_unknown_streak
+    }
+
+    pub fn timestamp_regressions(&self) -> usize {
+        self.timestamp_regressions
+    }
+
+    pub fn unknown_count(&self) -> usize {
+        self.unknown_count
+    }
+
+    pub fn unknown_types(&self) -> &HashMap<u8, usize> {
+        &self.unknown_types
+    }
 }
