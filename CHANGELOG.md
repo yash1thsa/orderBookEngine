@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-31
+
+### Changed
+- Added author name/email metadata for crates.io and PyPI
+- CI: dropped retired `macos-13` runner from Python wheel matrix
+
 ## [0.2.0] - 2026-12-31
 
 ### Added
