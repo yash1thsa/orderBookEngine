@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Pipeline redesign**: `L3Writer` now emits two Arrow IPC files instead of
+  15+ per-type files — `book.arrow` (order lifecycle + session context:
+  SystemEvent, StockDirectory, AddOrder, AddOrderMPID, OrderExecuted,
+  OrderExecutedWithPrice, OrderCancel, OrderDelete, OrderReplace,
+  OrderPriorityUpdateY) and `info.arrow` (Trade, CrossTrade,
+  StockTradingAction, NetOrderImbalanceIndicator, MarketParticipantPosition).
+  Rows within each file are in original feed order; the `seq` column is removed.
+- Unified wide schemas capture the full ITCH field set per message type
+  (order/match reference numbers, buy/sell indicator, MPID attribution,
+  symbol decoded to UTF-8) — previously many fields were dropped.
+- IPC output is ZSTD-compressed (`ipc_compression` feature on `arrow`).
+
 ## [0.2.1] - 2026-12-31
 
 ### Changed

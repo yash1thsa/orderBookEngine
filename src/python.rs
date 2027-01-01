@@ -47,8 +47,10 @@ fn load_buffer(path: &str) -> PyResult<Buffer> {
 /// Batch-parse an ITCH file into Arrow IPC files (equivalent to the CLI).
 ///
 /// The entire parse → write pipeline runs in Rust; Python only receives a
-/// dict of parsing statistics. Output files are written per message type
-/// (e.g. `AddOrder_000000.arrow`, `Trade_000000.arrow`) under `output_dir`.
+/// dict of parsing statistics. Two files are written under `output_dir`:
+/// `book.arrow` (order lifecycle + session context, for L3 book reconstruction)
+/// and, when `include_info` is true, `info.arrow` (trade prints + regulatory
+/// messages). Each file is in feed order.
 ///
 /// ```python
 /// import orderbook
@@ -57,18 +59,20 @@ fn load_buffer(path: &str) -> PyResult<Buffer> {
 /// print(stats["total_messages"])
 /// ```
 #[pyfunction]
-#[pyo3(signature = (input_path, output_dir, batch_size=3_000_000))]
+#[pyo3(signature = (input_path, output_dir, batch_size=3_000_000, include_info=false, full_schema=false))]
 fn parse_to_arrow<'py>(
     py: Python<'py>,
     input_path: &str,
     output_dir: &str,
     batch_size: usize,
+    include_info: bool,
+    full_schema: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
     let start = std::time::Instant::now();
     let buffer = load_buffer(input_path)?;
 
     let mut parser = L3Parser::new(buffer.as_slice());
-    let mut writer = L3Writer::new(output_dir.to_string(), batch_size);
+    let mut writer = L3Writer::new(output_dir.to_string(), batch_size, include_info, full_schema);
     let mut stats = StatsCollector::new();
 
     while let Some(msg) = parser.parse_next() {
@@ -77,10 +81,14 @@ fn parse_to_arrow<'py>(
     }
     writer.flush_remaining();
 
+    let book_rows = writer.book_rows();
+    let info_rows = writer.info_rows();
     let elapsed = start.elapsed().as_secs_f64();
 
     let dict = PyDict::new(py);
     dict.set_item("total_messages", stats.total_messages())?;
+    dict.set_item("book_rows", book_rows)?;
+    dict.set_item("info_rows", info_rows)?;
     dict.set_item("unknown_count", stats.unknown_count())?;
     dict.set_item("max_unknown_streak", stats.max_unknown_streak())?;
     dict.set_item("timestamp_regressions", stats.timestamp_regressions())?;

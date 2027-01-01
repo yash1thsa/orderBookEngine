@@ -27,7 +27,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Create parser, writer, and stats collector
     let mut parser = L3Parser::new(&buffer);
-    let mut l3_writer = L3Writer::new(output_path.to_string(), 3_000_000);
+    let mut l3_writer = L3Writer::new(output_path.to_string(), 3_000_000, false, false);
     let mut stats = StatsCollector::new();
     let mut count = 0;
 

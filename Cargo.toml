@@ -21,7 +21,7 @@ python = ["dep:pyo3"]
 [dependencies]
 memmap2 = "0.9"
 flate2 = "1.1"
-arrow = "48"
+arrow = { version = "48", features = ["ipc_compression"] }
 parquet = "48"
 chrono = "=0.4.39"
 pyo3 = { version = "0.30", optional = true, features = ["extension-module", "abi3-py39"] }
