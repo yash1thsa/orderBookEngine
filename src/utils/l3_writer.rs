@@ -7,6 +7,9 @@ use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
 use arrow::ipc::writer::{FileWriter, IpcWriteOptions};
 use arrow::ipc::CompressionType;
 use arrow::record_batch::RecordBatch;
+use parquet::arrow::ArrowWriter;
+use parquet::basic::{Compression, ZstdLevel};
+use parquet::file::properties::WriterProperties;
 use std::fs;
 use std::fs::File;
 use std::sync::Arc;
@@ -71,6 +74,55 @@ const T_STOCK_TRADING_ACTION: i32 = 2;
 const T_NOII: i32 = 3;
 const T_MPP: i32 = 4;
 
+/// Output sink: Arrow IPC file or Parquet file. Both consume the same
+/// record batches built by the streams.
+enum BatchSink {
+    Ipc(FileWriter<File>),
+    Parquet(ArrowWriter<File>),
+}
+
+impl BatchSink {
+    fn write_batch(&mut self, batch: &RecordBatch) {
+        match self {
+            BatchSink::Ipc(w) => w.write(batch).expect("Failed to write record batch"),
+            BatchSink::Parquet(w) => w.write(batch).expect("Failed to write record batch"),
+        }
+    }
+
+    fn finish(self) {
+        match self {
+            BatchSink::Ipc(mut w) => {
+                w.finish().expect("Failed to finish Arrow IPC file");
+            }
+            BatchSink::Parquet(w) => {
+                w.close().expect("Failed to finish Parquet file");
+            }
+        }
+    }
+}
+
+fn create_sink(path: &str, schema: &SchemaRef, parquet: bool) -> BatchSink {
+    let file = File::create(path).unwrap_or_else(|e| panic!("Failed to create {path}: {e}"));
+    if parquet {
+        let props = WriterProperties::builder()
+            .set_compression(Compression::ZSTD(ZstdLevel::default()))
+            .set_max_row_group_size(1_000_000)
+            .build();
+        BatchSink::Parquet(
+            ArrowWriter::try_new(file, schema.clone(), Some(props))
+                .expect("Failed to create Parquet writer"),
+        )
+    } else {
+        let options = IpcWriteOptions::default()
+            .try_with_compression(Some(CompressionType::LZ4_FRAME))
+            .expect("LZ4 IPC compression unavailable");
+        BatchSink::Ipc(
+            FileWriter::try_new_with_options(file, schema, options)
+                .expect("Failed to create Arrow IPC writer"),
+        )
+    }
+}
+
 fn common(msg_index: i32, timestamp: u64, stock_locate: u16, tracking_number: u64) -> Common {
     Common {
         msg_index,
@@ -108,7 +160,7 @@ struct BookPayload<'a> {
 }
 
 struct BookStream {
-    writer: FileWriter<File>,
+    writer: Option<BatchSink>,
     schema: SchemaRef,
     batch_size: usize,
     n_rows: usize,
@@ -145,7 +197,7 @@ struct BookStream {
 }
 
 impl BookStream {
-    fn new(path: String, batch_size: usize, full: bool) -> Self {
+    fn new(path: String, batch_size: usize, full: bool, parquet: bool) -> Self {
         let dict_type = DataType::Dictionary(
             Box::new(DataType::Int32),
             Box::new(DataType::Utf8),
@@ -180,15 +232,10 @@ impl BookStream {
             ]);
         }
         let schema = Arc::new(Schema::new(fields));
-        let file = File::create(path).expect("Failed to create book.arrow");
-        let options = IpcWriteOptions::default()
-            .try_with_compression(Some(CompressionType::LZ4_FRAME))
-            .expect("LZ4 IPC compression unavailable");
-        let writer =
-            FileWriter::try_new_with_options(file, &schema, options).expect("Failed to create Arrow IPC writer");
+        let writer = create_sink(&path, &schema, parquet);
         let cap = batch_size;
         Self {
-            writer,
+            writer: Some(writer),
             schema,
             batch_size,
             n_rows: 0,
@@ -366,13 +413,18 @@ impl BookStream {
         }
         let batch =
             RecordBatch::try_new(self.schema.clone(), cols).expect("Failed to create record batch");
-        self.writer.write(&batch).expect("Failed to write record batch");
+        self.writer
+            .as_mut()
+            .expect("writer already finished")
+            .write_batch(&batch);
         self.n_rows = 0;
     }
 
     fn finish(&mut self) {
         self.flush();
-        self.writer.finish().expect("Failed to finish book.arrow");
+        if let Some(w) = self.writer.take() {
+            w.finish();
+        }
     }
 }
 
@@ -405,7 +457,7 @@ struct InfoPayload {
 }
 
 struct InfoStream {
-    writer: FileWriter<File>,
+    writer: Option<BatchSink>,
     schema: SchemaRef,
     n_rows: usize,
     total_rows: usize,
@@ -439,7 +491,7 @@ struct InfoStream {
 }
 
 impl InfoStream {
-    fn new(path: String, batch_size: usize) -> Self {
+    fn new(path: String, batch_size: usize, parquet: bool) -> Self {
         let dict_type = DataType::Dictionary(
             Box::new(DataType::Int32),
             Box::new(DataType::Utf8),
@@ -471,15 +523,10 @@ impl InfoStream {
             Field::new("reason", DataType::Int32, true),
         ];
         let schema = Arc::new(Schema::new(fields));
-        let file = File::create(path).expect("Failed to create info.arrow");
-        let options = IpcWriteOptions::default()
-            .try_with_compression(Some(CompressionType::LZ4_FRAME))
-            .expect("ZSTD compression unavailable");
-        let writer =
-            FileWriter::try_new_with_options(file, &schema, options).expect("Failed to create Arrow IPC writer");
+        let writer = create_sink(&path, &schema, parquet);
         let cap = batch_size;
         Self {
-            writer,
+            writer: Some(writer),
             schema,
             n_rows: 0,
             total_rows: 0,
@@ -639,13 +686,18 @@ impl InfoStream {
             ],
         )
         .expect("Failed to create record batch");
-        self.writer.write(&batch).expect("Failed to write record batch");
+        self.writer
+            .as_mut()
+            .expect("writer already finished")
+            .write_batch(&batch);
         self.n_rows = 0;
     }
 
     fn finish(&mut self) {
         self.flush();
-        self.writer.finish().expect("Failed to finish info.arrow");
+        if let Some(w) = self.writer.take() {
+            w.finish();
+        }
     }
 }
 
@@ -653,8 +705,17 @@ impl InfoStream {
 L3Writer — routes each message to book.arrow or info.arrow
 ========================= */
 
-/// Writes parsed ITCH messages to two Arrow IPC files:
-/// `book.arrow` (order lifecycle + session context) and `info.arrow`
+/// Output container format for the parsed streams.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum OutputFormat {
+    /// Arrow IPC files (`book.arrow`/`info.arrow`), LZ4-compressed.
+    Arrow,
+    /// Parquet files (`book.parquet`/`info.parquet`), ZSTD-compressed.
+    Parquet,
+}
+
+/// Writes parsed ITCH messages to two columnar files:
+/// `book.*` (order lifecycle + session context) and `info.*`
 /// (trade prints + regulatory messages), each in original feed order.
 pub struct L3Writer {
     batch_size: usize,
@@ -674,13 +735,30 @@ impl L3Writer {
     ///   entirely and no `info.arrow` file is created
     /// * `full_schema` - when true, book.arrow also includes non-essential
     ///   columns (event_code, StockDirectory metadata, printable, payload)
-    pub fn new(output_dir: String, batch_size: usize, include_info: bool, full_schema: bool) -> Self {
+    /// * `format` - [`OutputFormat::Arrow`] writes `book.arrow`/`info.arrow`
+    ///   (LZ4 IPC); [`OutputFormat::Parquet`] writes `book.parquet`/`info.parquet`
+    ///   (ZSTD, 1M-row groups)
+    pub fn new(
+        output_dir: String,
+        batch_size: usize,
+        include_info: bool,
+        full_schema: bool,
+        format: OutputFormat,
+    ) -> Self {
         fs::create_dir_all(&output_dir).ok();
+        let parquet = format == OutputFormat::Parquet;
+        let ext = if parquet { "parquet" } else { "arrow" };
         Self {
             batch_size,
-            book: BookStream::new(format!("{output_dir}/book.arrow"), batch_size, full_schema),
-            info: include_info
-                .then(|| InfoStream::new(format!("{output_dir}/info.arrow"), batch_size)),
+            book: BookStream::new(
+                format!("{output_dir}/book.{ext}"),
+                batch_size,
+                full_schema,
+                parquet,
+            ),
+            info: include_info.then(|| {
+                InfoStream::new(format!("{output_dir}/info.{ext}"), batch_size, parquet)
+            }),
         }
     }
 

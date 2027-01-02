@@ -4,7 +4,7 @@
 
 use orderBookEngine::parser::L3Parser;
 use orderBookEngine::schema::itchformat::ItchMessage;
-use orderBookEngine::utils::{L3Writer, StatsCollector};
+use orderBookEngine::utils::{L3Writer, OutputFormat, StatsCollector};
 use std::env;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -27,7 +27,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Create parser, writer, and stats collector
     let mut parser = L3Parser::new(&buffer);
-    let mut l3_writer = L3Writer::new(output_path.to_string(), 3_000_000, false, false);
+    let mut l3_writer = L3Writer::new(output_path.to_string(), 3_000_000, false, false, OutputFormat::Arrow);
     let mut stats = StatsCollector::new();
     let mut count = 0;
 

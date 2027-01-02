@@ -1,6 +1,6 @@
 //! Python bindings for orderBookEngine via PyO3.
 //!
-//! Exposes `parse_to_arrow()`: batch-parse an ITCH file into Arrow IPC files
+//! Exposes `parse_to_arrow()`: batch-parse an ITCH file into columnar files
 //! (same output format as the CLI), returning parsing statistics.
 //!
 //! Gzip-compressed inputs (`.gz`, magic bytes `1f 8b`) are decompressed transparently.
@@ -48,31 +48,40 @@ fn load_buffer(path: &str) -> PyResult<Buffer> {
 ///
 /// The entire parse → write pipeline runs in Rust; Python only receives a
 /// dict of parsing statistics. Two files are written under `output_dir`:
-/// `book.arrow` (order lifecycle + session context, for L3 book reconstruction)
-/// and, when `include_info` is true, `info.arrow` (trade prints + regulatory
-/// messages). Each file is in feed order.
+/// `book.arrow`/`info.arrow` (Arrow IPC, LZ4) or `book.parquet`/`info.parquet`
+/// (ZSTD), each in feed order. `format` is required: `"arrow"` or `"parquet"`.
 ///
 /// ```python
 /// import orderbook
 ///
-/// stats = orderbook.parse_to_arrow("data.ITCH", "./output", batch_size=3_000_000)
+/// stats = orderbook.parse_to_arrow("data.ITCH", "./output", "parquet")
 /// print(stats["total_messages"])
 /// ```
 #[pyfunction]
-#[pyo3(signature = (input_path, output_dir, batch_size=3_000_000, include_info=false, full_schema=false))]
+#[pyo3(signature = (input_path, output_dir, format, batch_size=3_000_000, include_info=false, full_schema=false))]
 fn parse_to_arrow<'py>(
     py: Python<'py>,
     input_path: &str,
     output_dir: &str,
+    format: &str,
     batch_size: usize,
     include_info: bool,
     full_schema: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
+    let format = match format {
+        "arrow" => crate::utils::OutputFormat::Arrow,
+        "parquet" => crate::utils::OutputFormat::Parquet,
+        other => {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "format must be \"arrow\" or \"parquet\", got {other:?}"
+            )))
+        }
+    };
     let start = std::time::Instant::now();
     let buffer = load_buffer(input_path)?;
 
     let mut parser = L3Parser::new(buffer.as_slice());
-    let mut writer = L3Writer::new(output_dir.to_string(), batch_size, include_info, full_schema);
+    let mut writer = L3Writer::new(output_dir.to_string(), batch_size, include_info, full_schema, format);
     let mut stats = StatsCollector::new();
 
     while let Some(msg) = parser.parse_next() {

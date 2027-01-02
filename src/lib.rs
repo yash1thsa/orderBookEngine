@@ -48,6 +48,7 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+pub mod lob;
 pub mod parser;
 pub mod schema;
 pub mod utils;

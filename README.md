@@ -16,7 +16,7 @@ This library provides efficient parsing of NASDAQ ITCH (Integrated Trading and C
 - **High-performance parsing**: Uses memory mapping for efficient file processing
 - **Zero-copy design**: Minimizes memory allocations during parsing
 - **Comprehensive message support**: Handles all major ITCH message types
-- **Arrow IPC output**: Exports parsed data to Apache Arrow format for efficient analytics
+- **Columnar output**: Exports parsed data to Arrow IPC or Parquet for efficient analytics
 - **Batch processing**: Configurable batch sizes for memory-efficient processing
 
 ## Installation
@@ -25,7 +25,7 @@ Add this to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-orderBookEngine = "0.1.2"
+orderBookEngine = "0.2.1"
 ```
 
 ## Library Usage
@@ -58,11 +58,11 @@ while let Some(msg) = parser.parse_next() {
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-### Writing to Arrow IPC
+### Writing to Columnar Files
 
 ```rust
 use orderBookEngine::parser::L3Parser;
-use orderBookEngine::utils::L3Writer;
+use orderBookEngine::utils::{L3Writer, OutputFormat};
 
 let file = std::fs::File::open("data.itch")?;
 let mmap = unsafe { memmap2::MmapOptions::new().map(&file)? };
@@ -70,7 +70,13 @@ let buffer: &[u8] = &mmap;
 
 let mut parser = L3Parser::new(&buffer);
 let output_path = "./output"; // Configure your output path here
-let mut writer = L3Writer::new(output_path.to_string(), 10000);
+let mut writer = L3Writer::new(
+    output_path.to_string(),
+    3_000_000,               // batch size
+    true,                    // include_info — also write trade/regulatory stream
+    false,                   // full_schema — extra non-essential columns
+    OutputFormat::Parquet,   // Arrow or Parquet
+);
 
 while let Some(msg) = parser.parse_next() {
     writer.add_message(msg);
@@ -98,16 +104,27 @@ stats.report();
 
 ## CLI Usage
 
-The library also includes a CLI tool for quick parsing:
+The library also includes a CLI tool for quick parsing. Exactly one output format flag is required:
 
 ```bash
 cargo build --release
-./target/release/orderBookEngine <input_file> <output_path>
+./target/release/orderBookEngine <input_file> <output_path> <--arrow|--parquet> [--info] [--full]
 ```
 
-Example:
+Examples:
 ```bash
-./target/release/orderBookEngine data.itch ./output
+# Parquet output (ZSTD) — book + info streams
+./target/release/orderBookEngine data.itch ./output --parquet --info
+
+# Arrow IPC output (LZ4) — book stream only, full schema
+./target/release/orderBookEngine data.itch ./output --arrow --full
+```
+
+> **Note:** the Rust CLI expects a decompressed binary feed. Gzipped input (`.gz`) is handled automatically by the Python bindings only.
+
+```bash
+gzip -dc data.itch.gz > data.itch
+./target/release/orderBookEngine data.itch ./output --parquet --info
 ```
 
 ## Python Usage
@@ -143,27 +160,41 @@ import orderbook
 stats = orderbook.parse_to_arrow(
     "data.ITCH",          # plain or .gz — gzip is auto-detected
     "./output",
+    "parquet",            # required: "arrow" or "parquet"
     batch_size=3_000_000,
+    include_info=True,    # also write the trade/regulatory stream
+    full_schema=False,    # extra non-essential book columns
 )
 print(stats)
-# {'total_messages': ..., 'unknown_count': ..., 'max_unknown_streak': ...,
+# {'total_messages': ..., 'book_rows': ..., 'info_rows': ...,
+#  'unknown_count': ..., 'max_unknown_streak': ...,
 #  'timestamp_regressions': ..., 'elapsed_seconds': ..., 'unknown_types': {...}}
 ```
 
-Output files are written per message type under `output_dir` (e.g. `AddOrder_000000.arrow`).
+### Output files
 
-### Ordering
+Two columnar files are written under `output_dir`, each **in original feed order** (no `seq` column needed — row order *is* message order):
 
-Every Arrow file contains a `seq` column (UInt64, first column) — a global sequence number assigned in file/parse order. To reconstruct the original interleaved message stream across all per-type files, concatenate them and sort by `seq`:
+- `book.parquet` / `book.arrow` — order lifecycle + session context (AddOrder, executions, cancels, deletes, replaces, StockDirectory, SystemEvent, OrderPriorityUpdateY) — everything needed for L3 book reconstruction
+- `info.parquet` / `info.arrow` — trade prints + regulatory messages (Trade, CrossTrade, StockTradingAction, NOII, MPP), written only when `include_info` / `--info` is set
+
+`book` uses the wide schema with the full ITCH field set: `order_reference_number`, `buy_sell_indicator`, decoded `symbol`, `mpid`, `price`, `shares`, `executed_shares`, `cancelled_shares`, `match_number`, etc. Pass `full_schema` / `--full` for additional non-essential columns (`event_code`, `market_category`, `round_lot_size`, `printable`, raw `payload`).
+
+### Querying with DuckDB
+
+Both formats are readable directly — no import step:
 
 ```python
-import pyarrow.dataset as ds
+import duckdb
 
-table = ds.dataset("./output", format="ipc").to_table()
-ordered = table.sort_by("seq")
+duckdb.sql("""
+    SELECT message_type, count(*)
+    FROM './output/book.parquet'
+    GROUP BY 1 ORDER BY 2 DESC
+""").show()
 ```
 
-`seq` reflects true file position and is unaffected by `timestamp` regressions (timestamps are nanoseconds since midnight and are not guaranteed monotonic).
+`price` is raw ITCH fixed-point (4 decimals — divide by 10000 for dollars); `timestamp` is nanoseconds since midnight.
 
 ## Supported ITCH Message Types
 
@@ -185,13 +216,12 @@ ordered = table.sort_by("seq")
 
 ## Output Format
 
-When using the Arrow writer, parsed data is written to Arrow IPC files organized by message type:
-- `SystemEvent_*.arrow`
-- `StockDirectory_*.arrow`
-- `AddOrder_*.arrow`
-- And so on for each message type
+Parsed data is written as two columnar streams in feed order:
 
-Every file includes a `seq` column (UInt64) recording the message's position in the input stream, enabling exact reconstruction of message order across the per-type files.
+- `book.{arrow,parquet}` — order lifecycle + session context
+- `info.{arrow,parquet}` — trade prints + regulatory messages (opt-in)
+
+`--arrow` produces LZ4-compressed Arrow IPC; `--parquet` produces ZSTD-compressed Parquet with 1M-row groups and page statistics (better for selective SQL queries via DuckDB/Spark).
 
 ## Performance
 
